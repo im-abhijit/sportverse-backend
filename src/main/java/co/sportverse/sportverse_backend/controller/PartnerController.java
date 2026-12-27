@@ -3,9 +3,12 @@ package co.sportverse.sportverse_backend.controller;
 import co.sportverse.sportverse_backend.dto.ApiResponse;
 import co.sportverse.sportverse_backend.dto.ExpoTokenRequest;
 import co.sportverse.sportverse_backend.repository.PartnerRepository;
+import co.sportverse.sportverse_backend.service.BookingService;
+import co.sportverse.sportverse_backend.service.PartnerTokenService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -21,6 +24,28 @@ public class PartnerController {
 
     @Autowired
     private PartnerRepository partnerRepository;
+
+    @Autowired
+    private BookingService bookingService;
+
+    @Autowired
+    private PartnerTokenService partnerTokenService;
+
+    /** The partner comes from the sign-in token, never from the request, so nobody can read another partner's numbers. */
+    @GetMapping("/me/cancellations")
+    public ResponseEntity<ApiResponse> cancellations(
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
+        String partnerId = partnerTokenService.partnerIdFrom(authorization);
+        if (partnerId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiResponse(false, "Please sign in again"));
+        }
+        try {
+            return ResponseEntity.ok(new ApiResponse(true, "Cancellations this week", bookingService.getCancellationsThisWeek(partnerId)));
+        } catch (Exception e) {
+            logger.error("GET /api/partners/me/cancellations - Error for partner {}", partnerId, e);
+            return ResponseEntity.internalServerError().body(new ApiResponse(false, "Could not load cancellations"));
+        }
+    }
 
     @PostMapping("/{partnerId}/expo-token")
     public ResponseEntity<ApiResponse> updateExpoToken(

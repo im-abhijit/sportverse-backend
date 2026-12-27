@@ -7,9 +7,12 @@ import co.sportverse.sportverse_backend.service.BookingService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.bson.types.ObjectId;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @RestController
@@ -44,14 +47,29 @@ public class BookingController {
     }
 
     @GetMapping("/partner/{partnerId}")
-    public ResponseEntity<ApiResponse> getBookingsByPartner(@PathVariable String partnerId) {
+    public ResponseEntity<ApiResponse> getBookingsByPartner(
+            @PathVariable String partnerId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate before,
+            @RequestParam(required = false) String beforeId,
+            @RequestParam(defaultValue = "30") int limit) {
         logger.info("GET /api/bookings/partner/{} - Fetching bookings for partner", partnerId);
         try {
             if (partnerId == null || partnerId.trim().isEmpty()) {
                 logger.warn("GET /api/bookings/partner/{} - Validation failed: partnerId is required", partnerId);
                 return ResponseEntity.badRequest().body(new ApiResponse(false, "partnerId is required"));
             }
-            List<BookingItemResponse> bookings = bookingService.getPartnerBookings(partnerId.trim());
+            if (from != null && before != null) {
+                return ResponseEntity.badRequest().body(new ApiResponse(false, "Use either from or before, not both"));
+            }
+            if (beforeId != null && !ObjectId.isValid(beforeId)) {
+                return ResponseEntity.badRequest().body(new ApiResponse(false, "beforeId is not a booking id"));
+            }
+            List<BookingItemResponse> bookings = before != null
+                    ? bookingService.getPartnerBookingsBefore(partnerId.trim(), before, beforeId, limit)
+                    : from != null
+                    ? bookingService.getPartnerBookingsFrom(partnerId.trim(), from)
+                    : bookingService.getPartnerBookings(partnerId.trim());
             logger.info("GET /api/bookings/partner/{} - Successfully retrieved {} bookings", partnerId, bookings.size());
             return ResponseEntity.ok(new ApiResponse(true, "Partner bookings retrieved successfully", bookings));
         } catch (Exception e) {
@@ -157,7 +175,9 @@ public class BookingController {
     }
 
     @DeleteMapping("/{bookingId}")
-    public ResponseEntity<ApiResponse> cancelBooking(@PathVariable String bookingId) {
+    public ResponseEntity<ApiResponse> cancelBooking(
+            @PathVariable String bookingId,
+            @RequestParam(required = false) String reason) {
         logger.info("DELETE /api/bookings/{} - Cancelling booking", bookingId);
         try {
             if (bookingId == null || bookingId.trim().isEmpty()) {
@@ -165,7 +185,7 @@ public class BookingController {
                 return ResponseEntity.badRequest().body(new ApiResponse(false, "bookingId is required"));
             }
 
-            boolean cancelled = bookingService.cancelBooking(bookingId.trim());
+            boolean cancelled = bookingService.cancelBooking(bookingId.trim(), "MOVED".equals(reason));
             if (!cancelled) {
                 logger.warn("DELETE /api/bookings/{} - Booking not found", bookingId);
                 return ResponseEntity.badRequest().body(new ApiResponse(false, "Booking not found"));

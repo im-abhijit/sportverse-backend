@@ -15,8 +15,12 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
+import static com.mongodb.client.model.Filters.and;
 import static com.mongodb.client.model.Filters.eq;
+import static com.mongodb.client.model.Filters.gte;
 import static com.mongodb.client.model.Filters.in;
+import static com.mongodb.client.model.Filters.lt;
+import static com.mongodb.client.model.Filters.ne;
 import static com.mongodb.client.model.Filters.or;
 import static com.mongodb.client.model.Sorts.descending;
 import static com.mongodb.client.model.Updates.combine;
@@ -24,6 +28,8 @@ import static com.mongodb.client.model.Updates.set;
 
 @Component
 public class BookingRepository {
+
+    private static final String MOVED = "MOVED";
 
     private final MongoCollection<Document> bookingsCollection;
 
@@ -141,18 +147,30 @@ public class BookingRepository {
                 .into(new java.util.ArrayList<>());
     }
 
-    public java.util.List<Document> findByVenueIds(List<String> venueIds) {
-        if (venueIds == null || venueIds.isEmpty()) {
-            return new ArrayList<>();
-        }
-        List<org.bson.types.ObjectId> venueObjectIds = new ArrayList<>();
-        for (String vid : venueIds) {
-            venueObjectIds.add(new org.bson.types.ObjectId(vid));
-        }
-        Bson filter = in("venueId", venueObjectIds);
-        return bookingsCollection.find(filter)
-                .sort(descending("createdAt"))
+    public List<Document> findActive(List<String> venueIds) {
+        return bookingsCollection.find(active(venueIds)).sort(descending("createdAt")).into(new ArrayList<>());
+    }
+
+    /** Dates are stored as yyyy-MM-dd text, so comparing them as text also orders them by day. */
+    public List<Document> findActiveFrom(List<String> venueIds, String from) {
+        Bson filter = and(active(venueIds), or(gte("date", from), eq("bookingStatus", BookingStatus.PENDING.name())));
+        return bookingsCollection.find(filter).sort(descending("createdAt")).into(new ArrayList<>());
+    }
+
+    public List<Document> findActiveBefore(List<String> venueIds, String before, org.bson.types.ObjectId beforeId, int limit) {
+        Bson older = beforeId == null ? lt("date", before)
+                : or(lt("date", before), and(eq("date", before), lt("_id", beforeId)));
+        return bookingsCollection.find(and(active(venueIds), older))
+                .sort(descending("date", "_id"))
+                .limit(limit)
                 .into(new ArrayList<>());
+    }
+
+    private static Bson active(List<String> venueIds) {
+        return and(
+                in("venueId", venueIds.stream().map(org.bson.types.ObjectId::new).toList()),
+                ne("bookingStatus", BookingStatus.CANCELLED.name())
+        );
     }
 
     public String createBookingDirect(String partnerId, String userId, String venueId, List<co.sportverse.sportverse_backend.dto.CreateBookingRequest.SlotDto> slotDtos, String date, int amount, String status, String paymentStatus, String paymentScreenshotUrl) {
@@ -226,7 +244,22 @@ public class BookingRepository {
         }
     }
     
-    public void cancelBooking(String bookingId) {
+    /** Confirmed bookings that were later cancelled, leaving out ones that were only moved to another slot. */
+    public List<Document> findCancelledSince(List<String> venueIds, Instant since) {
+        return bookingsCollection.find(cancelledSince(venueIds, since)).into(new ArrayList<>());
+    }
+
+    static Bson cancelledSince(List<String> venueIds, Instant since) {
+        return and(
+                in("venueId", venueIds.stream().map(org.bson.types.ObjectId::new).toList()),
+                eq("bookingStatus", BookingStatus.CANCELLED.name()),
+                eq("payment.status", PaymentStatus.SUCCESS.name()),
+                gte("updatedAt", since),
+                ne("cancelReason", MOVED)
+        );
+    }
+
+    public void cancelBooking(String bookingId, boolean moved) {
         if (bookingId == null || bookingId.trim().isEmpty()) {
             throw new IllegalArgumentException("Booking ID is required");
         }
@@ -235,6 +268,7 @@ public class BookingRepository {
             Instant now = Instant.now();
             bookingsCollection.updateOne(filter, combine(
                     set("bookingStatus", BookingStatus.CANCELLED.name()),
+                    set("cancelReason", moved ? MOVED : null),
                     set("updatedAt", now)
             ));
         } catch (IllegalArgumentException e) {

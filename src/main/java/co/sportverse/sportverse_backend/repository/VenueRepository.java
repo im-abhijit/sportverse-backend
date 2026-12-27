@@ -49,6 +49,12 @@ public class VenueRepository {
         return Venue.fromDocument(venuesCollection.find(filter).first());
     }
 
+    public java.util.List<Venue> findByIds(java.util.Collection<org.bson.types.ObjectId> ids) {
+        return venuesCollection.find(com.mongodb.client.model.Filters.in("_id", ids))
+                .map(Venue::fromDocument)
+                .into(new java.util.ArrayList<>());
+    }
+
     public java.util.List<Venue> findByPartnerId(String ownerId) {
         Bson filter = eq("partnerId", ownerId);
         return venuesCollection.find(filter)

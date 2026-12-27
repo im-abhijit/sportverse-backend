@@ -1,5 +1,11 @@
 package co.sportverse.sportverse_backend.service;
 
+import co.sportverse.sportverse_backend.dto.CancellationStats;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.TemporalAdjusters;
 import co.sportverse.sportverse_backend.dto.BookingItemResponse;
 import co.sportverse.sportverse_backend.dto.VenueResponse;
 import co.sportverse.sportverse_backend.entity.TimeSlot;
@@ -17,11 +23,17 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import org.bson.types.ObjectId;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
 
 @Service
 public class BookingService {
+
+    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
+    private static final int MAX_PAGE_SIZE = 100;
 
     @Autowired
     private BookingRepository bookingRepository;
@@ -45,9 +57,41 @@ public class BookingService {
     private co.sportverse.sportverse_backend.service.NotificationService notificationService;
 
     public List<BookingItemResponse> getUserBookings(String userId) {
-        List<Document> bookingDocs = bookingRepository.findByUserId(userId);
-        List<BookingItemResponse> responses = new ArrayList<>();
+        List<BookingItemResponse> items = toItems(bookingRepository.findByUserId(userId));
+        items.forEach(item -> item.setUserId(null));
+        return items;
+    }
 
+    /** Every booking of the partner except cancelled ones, newest first. */
+    public List<BookingItemResponse> getPartnerBookings(String partnerId) {
+        return toItems(bookingRepository.findActive(partnerRepository.getVenueIdsByPartnerId(partnerId)));
+    }
+
+    /** Bookings played on or after {@code from}, plus requests still waiting for an answer whatever their date. */
+    public List<BookingItemResponse> getPartnerBookingsFrom(String partnerId, LocalDate from) {
+        return toItems(bookingRepository.findActiveFrom(partnerRepository.getVenueIdsByPartnerId(partnerId), from.toString()));
+    }
+
+    /**
+     * One page of older bookings, latest date first. For the next page pass the date and id of the last booking received.
+     * Fewer than {@code limit} results means there are no more.
+     */
+    public List<BookingItemResponse> getPartnerBookingsBefore(String partnerId, LocalDate before, String beforeId, int limit) {
+        ObjectId lastId = beforeId == null ? null : new ObjectId(beforeId);
+        int size = Math.max(1, Math.min(limit, MAX_PAGE_SIZE));
+        return toItems(bookingRepository.findActiveBefore(
+                partnerRepository.getVenueIdsByPartnerId(partnerId), before.toString(), lastId, size));
+    }
+
+    /** Loads each venue once for the whole list; a lookup per booking took 8 seconds for 800 bookings. */
+    private List<BookingItemResponse> toItems(List<Document> bookingDocs) {
+        Set<ObjectId> venueIds = new HashSet<>();
+        bookingDocs.forEach(doc -> venueIds.add(doc.getObjectId("venueId")));
+        Map<String, VenueResponse> venues = new HashMap<>();
+        venueRepository.findByIds(venueIds).forEach(venue -> venues.put(venue.getId(), new VenueResponse(venue)));
+
+        Map<String, List<TimeSlot>> slotsByVenueAndDate = new HashMap<>();
+        List<BookingItemResponse> responses = new ArrayList<>();
         for (Document doc : bookingDocs) {
             BookingItemResponse item = new BookingItemResponse();
             item.setId(doc.getObjectId("_id").toString());
@@ -57,151 +101,47 @@ public class BookingService {
             item.setAmount(doc.getInteger("amount", 0));
             item.setBookingStatus(doc.getString("bookingStatus"));
             item.setPaymentScreenshotUrl(doc.getString("paymentScreenshotUrl"));
+            // Website bookings can hold an ObjectId here, which is not a phone number.
+            item.setUserId(doc.get("userId") instanceof String userId ? userId : null);
             Document paymentDoc = (Document) doc.get("payment");
             if (paymentDoc != null) {
                 item.setPaymentStatus(paymentDoc.getString("status"));
             }
+            item.setVenue(venues.get(venueId));
 
-            Venue venue = venueRepository.findById(venueId);
-            if (venue != null) {
-                item.setVenue(new VenueResponse(venue));
-            }
-
-            // Check if slots are stored directly in booking (new structure)
-            @SuppressWarnings("unchecked")
-            List<Document> slotsDocs = (List<Document>) doc.get("slots");
-            if (slotsDocs != null && !slotsDocs.isEmpty()) {
-                // Use slots stored directly in booking document
-                List<TimeSlot> selected = new ArrayList<>();
-                for (Document slotDoc : slotsDocs) {
-                    TimeSlot slot = new TimeSlot();
-                    slot.setSlotId(slotDoc.getString("slotId"));
-                    slot.setStartTime(slotDoc.getString("startTime"));
-                    slot.setEndTime(slotDoc.getString("endTime"));
-                    slot.setStartTimeAmPm(slotDoc.getString("startTimeAmPm"));
-                    slot.setEndTimeAmPm(slotDoc.getString("endTimeAmPm"));
-                    Object priceValue = slotDoc.get("price");
-                    if (priceValue instanceof Number) {
-                        slot.setPrice(((Number) priceValue).intValue());
-                    }
-                    slot.setBooked(slotDoc.getBoolean("isBooked", false));
-                    selected.add(slot);
-                }
-                item.setSlots(selected);
+            List<Document> slotDocs = doc.getList("slots", Document.class);
+            if (slotDocs != null && !slotDocs.isEmpty()) {
+                item.setSlots(slotDocs.stream().map(BookingService::toTimeSlot).toList());
             } else {
-                // Fallback: check for slotIds (backward compatibility with old bookings)
-                @SuppressWarnings("unchecked")
-                List<String> slotIds = (List<String>) doc.get("slotIds");
-                if (slotIds != null && !slotIds.isEmpty()) {
-                    VenueSlots vs = slotsRepository.findByVenueIdAndDate(venueId, date);
-                    if (vs != null && vs.getSlots() != null) {
-                        Set<String> target = new HashSet<>(slotIds);
-                        List<TimeSlot> selected = new ArrayList<>();
-                        for (TimeSlot s : vs.getSlots()) {
-                            if (s.getSlotId() != null && target.contains(s.getSlotId())) {
-                                selected.add(s);
-                            }
-                        }
-                        item.setSlots(selected);
-                    } else {
-                        item.setSlots(new ArrayList<>());
-                    }
-                } else {
-                    item.setSlots(new ArrayList<>());
-                }
+                // Old bookings only stored slot ids
+                List<String> slotIds = doc.getList("slotIds", String.class, List.of());
+                item.setSlots(slotIds.isEmpty() ? List.of() : slotsByVenueAndDate
+                        .computeIfAbsent(venueId + date, key -> loadSlots(venueId, date)).stream()
+                        .filter(slot -> slotIds.contains(slot.getSlotId()))
+                        .toList());
             }
-
             responses.add(item);
         }
-
         return responses;
     }
 
-    public List<BookingItemResponse> getPartnerBookings(String partnerId) {
-        // 1. Get venueIds for this partner
-        List<String> venueIds = partnerRepository.getVenueIdsByPartnerId(partnerId);
-        if (venueIds.isEmpty()) {
-            return new ArrayList<>();
+    private List<TimeSlot> loadSlots(String venueId, String date) {
+        VenueSlots day = slotsRepository.findByVenueIdAndDate(venueId, date);
+        return day == null || day.getSlots() == null ? List.of() : day.getSlots();
+    }
+
+    private static TimeSlot toTimeSlot(Document slotDoc) {
+        TimeSlot slot = new TimeSlot();
+        slot.setSlotId(slotDoc.getString("slotId"));
+        slot.setStartTime(slotDoc.getString("startTime"));
+        slot.setEndTime(slotDoc.getString("endTime"));
+        slot.setStartTimeAmPm(slotDoc.getString("startTimeAmPm"));
+        slot.setEndTimeAmPm(slotDoc.getString("endTimeAmPm"));
+        if (slotDoc.get("price") instanceof Number price) {
+            slot.setPrice(price.intValue());
         }
-
-        // 2. Get all bookings for these venues (already sorted newest to oldest)
-        List<Document> bookingDocs = bookingRepository.findByVenueIds(venueIds);
-        List<BookingItemResponse> responses = new ArrayList<>();
-
-        // 3. Build response objects (filter out cancelled bookings)
-        for (Document doc : bookingDocs) {
-            // Skip cancelled bookings
-            String bookingStatus = doc.getString("bookingStatus");
-            if (bookingStatus != null && "CANCELLED".equalsIgnoreCase(bookingStatus)) {
-                continue;
-            }
-            BookingItemResponse item = new BookingItemResponse();
-            item.setId(doc.getObjectId("_id").toString());
-            String venueId = doc.getObjectId("venueId").toString();
-            String date = doc.getString("date");
-            item.setDate(date);
-            item.setAmount(doc.getInteger("amount", 0));
-            item.setBookingStatus(doc.getString("bookingStatus"));
-            item.setPaymentScreenshotUrl(doc.getString("paymentScreenshotUrl"));
-            item.setUserId(doc.getString("userId"));
-            Document paymentDoc = (Document) doc.get("payment");
-            if (paymentDoc != null) {
-                item.setPaymentStatus(paymentDoc.getString("status"));
-            }
-
-            Venue venue = venueRepository.findById(venueId);
-            if (venue != null) {
-                item.setVenue(new VenueResponse(venue));
-            }
-
-            // Check if slots are stored directly in booking (new structure)
-            @SuppressWarnings("unchecked")
-            List<Document> slotsDocs = (List<Document>) doc.get("slots");
-            if (slotsDocs != null && !slotsDocs.isEmpty()) {
-                // Use slots stored directly in booking document
-                List<TimeSlot> selected = new ArrayList<>();
-                for (Document slotDoc : slotsDocs) {
-                    TimeSlot slot = new TimeSlot();
-                    slot.setSlotId(slotDoc.getString("slotId"));
-                    slot.setStartTime(slotDoc.getString("startTime"));
-                    slot.setEndTime(slotDoc.getString("endTime"));
-                    slot.setStartTimeAmPm(slotDoc.getString("startTimeAmPm"));
-                    slot.setEndTimeAmPm(slotDoc.getString("endTimeAmPm"));
-                    Object priceValue = slotDoc.get("price");
-                    if (priceValue instanceof Number) {
-                        slot.setPrice(((Number) priceValue).intValue());
-                    }
-                    slot.setBooked(slotDoc.getBoolean("isBooked", false));
-                    selected.add(slot);
-                }
-                item.setSlots(selected);
-            } else {
-                // Fallback: check for slotIds (backward compatibility with old bookings)
-                @SuppressWarnings("unchecked")
-                List<String> slotIds = (List<String>) doc.get("slotIds");
-                if (slotIds != null && !slotIds.isEmpty()) {
-                    VenueSlots vs = slotsRepository.findByVenueIdAndDate(venueId, date);
-                    if (vs != null && vs.getSlots() != null) {
-                        Set<String> target = new HashSet<>(slotIds);
-                        List<TimeSlot> selected = new ArrayList<>();
-                        for (TimeSlot s : vs.getSlots()) {
-                            if (s.getSlotId() != null && target.contains(s.getSlotId())) {
-                                selected.add(s);
-                            }
-                        }
-                        item.setSlots(selected);
-                    } else {
-                        item.setSlots(new ArrayList<>());
-                    }
-                } else {
-                    item.setSlots(new ArrayList<>());
-                }
-            }
-
-            responses.add(item);
-        }
-
-        return responses;
+        slot.setBooked(slotDoc.getBoolean("isBooked", false));
+        return slot;
     }
 
     public String createBooking(String partnerId, String userId, String venueId, List<co.sportverse.sportverse_backend.dto.CreateBookingRequest.SlotDto> slotDtos, String date, String status, String paymentStatus, String paymentScreenshotUrl) {
@@ -322,7 +262,23 @@ public class BookingService {
         return getUserBookings(cleaned);
     }
     
-    public boolean cancelBooking(String bookingId) {
+    /** Cancellations of confirmed bookings since Monday 00:00 India time; moved bookings do not count. */
+    public CancellationStats getCancellationsThisWeek(String partnerId) {
+        Instant monday = LocalDate.now(INDIA)
+                .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                .atStartOfDay(INDIA)
+                .toInstant();
+        List<String> venueIds = partnerRepository.getVenueIdsByPartnerId(partnerId);
+        if (venueIds.isEmpty()) {
+            return new CancellationStats(0, 0);
+        }
+        List<Document> cancelled = bookingRepository.findCancelledSince(venueIds, monday);
+        int amount = cancelled.stream().mapToInt(doc -> doc.getInteger("amount", 0)).sum();
+        return new CancellationStats(cancelled.size(), amount);
+    }
+
+    /** @param moved the customer was rebooked into another slot, so this is not a lost booking */
+    public boolean cancelBooking(String bookingId, boolean moved) {
         if (bookingId == null || bookingId.trim().isEmpty()) {
             throw new IllegalArgumentException("Booking ID is required");
         }
@@ -334,7 +290,7 @@ public class BookingService {
         }
         
         // Update booking status to CANCELLED
-        bookingRepository.cancelBooking(bookingId.trim());
+        bookingRepository.cancelBooking(bookingId.trim(), moved);
         
         // Mark slots as free in the slots collection
         String venueId = booking.getObjectId("venueId").toString();

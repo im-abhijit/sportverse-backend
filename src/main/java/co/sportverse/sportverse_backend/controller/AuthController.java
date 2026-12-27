@@ -9,6 +9,7 @@ import co.sportverse.sportverse_backend.dto.VerifyOtpResponse;
 import co.sportverse.sportverse_backend.entity.User;
 import co.sportverse.sportverse_backend.repository.PartnerRepository;
 import co.sportverse.sportverse_backend.service.OtpService;
+import co.sportverse.sportverse_backend.service.PartnerTokenService;
 import co.sportverse.sportverse_backend.service.UserService;
 import org.bson.Document;
 import com.twilio.rest.verify.v2.service.Verification;
@@ -38,6 +39,9 @@ public class AuthController {
 
     @Autowired
     private PartnerRepository partnerRepository;
+
+    @Autowired
+    private PartnerTokenService partnerTokenService;
 
     @PostMapping("/generate-otp")
     public ResponseEntity<GenerateOtpResponse> generateOtp(@RequestBody GenerateOtpRequest request) {
@@ -244,7 +248,8 @@ public class AuthController {
             return ResponseEntity.ok(new PartnerLoginResponse(
                 true,
                 "Partner login successful",
-                request.getPartnerId().trim()
+                request.getPartnerId().trim(),
+                partnerTokenService.issue(request.getPartnerId().trim())
             ));
 
         } catch (Exception e) {
