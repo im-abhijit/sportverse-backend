@@ -1,5 +1,6 @@
 package co.sportverse.sportverse_backend.service;
 
+import co.sportverse.sportverse_backend.repository.UserRepository;
 import co.sportverse.sportverse_backend.dto.CancellationStats;
 import java.time.DayOfWeek;
 import java.time.Instant;
@@ -58,6 +59,9 @@ public class BookingService {
     private ExpoPushNotificationService expoPushNotificationService;
 
     @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
     private FirebaseNotificationService firebaseNotificationService;
 
     @Autowired
@@ -84,10 +88,69 @@ public class BookingService {
      * Fewer than {@code limit} results means there are no more.
      */
     public List<BookingItemResponse> getPartnerBookingsBefore(String partnerId, LocalDate before, String beforeId, int limit) {
-        ObjectId lastId = beforeId == null ? null : new ObjectId(beforeId);
-        int size = Math.max(1, Math.min(limit, MAX_PAGE_SIZE));
         return toItems(bookingRepository.findActiveBefore(
-                partnerRepository.getVenueIdsByPartnerId(partnerId), before.toString(), lastId, size));
+                partnerRepository.getVenueIdsByPartnerId(partnerId), before.toString(), toObjectId(beforeId), pageSize(limit)));
+    }
+
+    /** One page of cancelled bookings, latest date first. Leave {@code before} out for the first page. */
+    public List<BookingItemResponse> getPartnerCancelledBookings(String partnerId, LocalDate before, String beforeId, int limit) {
+        return toItems(bookingRepository.findCancelled(partnerRepository.getVenueIdsByPartnerId(partnerId),
+                before == null ? null : before.toString(), toObjectId(beforeId), pageSize(limit)));
+    }
+
+    private static ObjectId toObjectId(String id) {
+        return id == null ? null : new ObjectId(id);
+    }
+
+    private static int pageSize(int limit) {
+        return Math.max(1, Math.min(limit, MAX_PAGE_SIZE));
+    }
+
+    /** Fills in who made each booking. A booking holds either the customer's phone number or their account id. */
+    public void addCustomers(List<BookingItemResponse> items) {
+        Set<String> phones = new HashSet<>();
+        Set<ObjectId> ids = new HashSet<>();
+        for (BookingItemResponse item : items) {
+            String userId = item.getAccountId() != null ? item.getAccountId() : item.getUserId();
+            if (userId == null) {
+                continue;
+            }
+            if (ObjectId.isValid(userId)) {
+                ids.add(new ObjectId(userId));
+            } else {
+                phones.add(userId);
+                phones.add(localPhone(userId));
+            }
+        }
+        if (phones.isEmpty() && ids.isEmpty()) {
+            return;
+        }
+        Map<String, User> users = new HashMap<>();
+        for (User user : userRepository.findByPhonesOrIds(phones, ids)) {
+            users.put(user.getId(), user);
+            if (user.getPhone() != null) {
+                users.put(localPhone(user.getPhone()), user);
+            }
+        }
+        for (BookingItemResponse item : items) {
+            String userId = item.getAccountId() != null ? item.getAccountId() : item.getUserId();
+            if (userId == null) {
+                continue;
+            }
+            boolean account = ObjectId.isValid(userId);
+            User user = users.get(account ? userId : localPhone(userId));
+            item.setCustomerPhone(!account ? userId : user == null ? null : user.getPhone());
+            // Sign-up gives everyone a placeholder such as User_3210 until they enter their name.
+            if (user != null && user.getName() != null && !user.getName().isBlank() && !user.getName().matches("User_\\d{4}")) {
+                item.setCustomerName(user.getName().trim());
+            }
+        }
+    }
+
+    /** The last 10 digits, so that +91 98765 43210 and 9876543210 match. */
+    private static String localPhone(String phone) {
+        String digits = phone.replaceAll("\\D", "");
+        return digits.length() > 10 ? digits.substring(digits.length() - 10) : digits;
     }
 
     /** Loads each venue once for the whole list; a lookup per booking took 8 seconds for 800 bookings. */
@@ -108,8 +171,11 @@ public class BookingService {
             item.setAmount(doc.getInteger("amount", 0));
             item.setBookingStatus(doc.getString("bookingStatus"));
             item.setPaymentScreenshotUrl(doc.getString("paymentScreenshotUrl"));
-            // Website bookings can hold an ObjectId here, which is not a phone number.
-            item.setUserId(doc.get("userId") instanceof String userId ? userId : null);
+            if (doc.get("userId") instanceof ObjectId accountId) {
+                item.setAccountId(accountId.toString());
+            } else {
+                item.setUserId(doc.getString("userId"));
+            }
             Document paymentDoc = (Document) doc.get("payment");
             if (paymentDoc != null) {
                 item.setPaymentStatus(paymentDoc.getString("status"));

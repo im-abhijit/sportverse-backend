@@ -1,6 +1,7 @@
 package co.sportverse.sportverse_backend.dto;
 
 import co.sportverse.sportverse_backend.entity.TimeSlot;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 public class BookingItemResponse {
     private String id;
@@ -12,6 +13,12 @@ public class BookingItemResponse {
     private String paymentStatus;
     private String paymentScreenshotUrl;
     private String userId;
+    /** Set when the booking holds the customer's account id instead of a phone number. */
+    @JsonIgnore
+    private String accountId;
+    /** Only sent to the signed-in owner of the venue. */
+    private String customerName;
+    private String customerPhone;
 
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
@@ -32,6 +39,13 @@ public class BookingItemResponse {
     public void setPaymentScreenshotUrl(String paymentScreenshotUrl) {
         this.paymentScreenshotUrl = paymentScreenshotUrl;
     }
+
+    public String getAccountId() { return accountId; }
+    public void setAccountId(String accountId) { this.accountId = accountId; }
+    public String getCustomerName() { return customerName; }
+    public void setCustomerName(String customerName) { this.customerName = customerName; }
+    public String getCustomerPhone() { return customerPhone; }
+    public void setCustomerPhone(String customerPhone) { this.customerPhone = customerPhone; }
 
     public String getUserId() {
         return userId;

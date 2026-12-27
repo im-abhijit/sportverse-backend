@@ -6,12 +6,18 @@ import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import org.bson.Document;
 import org.bson.conversions.Bson;
+import org.bson.types.ObjectId;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 
 import static com.mongodb.client.model.Filters.eq;
+import static com.mongodb.client.model.Filters.in;
+import static com.mongodb.client.model.Filters.or;
 import static com.mongodb.client.model.Updates.set;
 
 @Component
@@ -29,6 +35,10 @@ public class UserRepository {
         Bson filter = eq("phone", mobileNo);
         User result = User.fromDocument(usersCollection.find(filter).first());
         return result;
+    }
+
+    public List<User> findByPhonesOrIds(Collection<String> phones, Collection<ObjectId> ids) {
+        return usersCollection.find(or(in("phone", phones), in("_id", ids))).map(User::fromDocument).into(new ArrayList<>());
     }
 
     public User save(User user) {

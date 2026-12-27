@@ -67,7 +67,7 @@ class BookingListsTest {
     @BeforeEach
     void seed() {
         db = mongo.getDatabase("sportverse");
-        for (String name : List.of("bookings", "venues", "partners", "slots")) db.getCollection(name).drop();
+        for (String name : List.of("bookings", "venues", "partners", "slots", "users")) db.getCollection(name).drop();
         db.getCollection("venues").insertMany(List.of(
                 new Document("_id", turf).append("name", "Turf").append("partnerId", "owner"),
                 new Document("_id", other).append("name", "Someone else's").append("partnerId", "rival")));
@@ -88,6 +88,58 @@ class BookingListsTest {
 
     private String get(String query) {
         return http.getForObject("/api/bookings/partner/owner" + query, String.class);
+    }
+
+    private String getAs(String partner, String query) {
+        String token = JsonPath.read(http.postForObject("/api/auth/partner/login", Map.of("partnerId", partner, "password", "pw"), String.class), "$.token");
+        var headers = new org.springframework.http.HttpHeaders();
+        headers.setBearerAuth(token);
+        return http.exchange("/api/bookings/partner/owner" + query, HttpMethod.GET, new org.springframework.http.HttpEntity<>(headers), String.class).getBody();
+    }
+
+    private void bookedBy(Object userId) {
+        db.getCollection("bookings").updateOne(new Document("_id", new ObjectId(book(turf, TODAY, "SUCCESS", "SUCCESS"))),
+                new Document("$set", new Document("userId", userId)));
+    }
+
+    @Test
+    void onlyTheOwnerSeesWhoMadeEachBooking() {
+        ObjectId ravi = new ObjectId();
+        db.getCollection("users").insertMany(List.of(
+                new Document("_id", ravi).append("name", "Ravi Kumar").append("phone", "9811111111"),
+                new Document("name", "User_2222").append("phone", "9822222222")));
+        for (Object userId : List.of("9811111111", "+919811111111", ravi, ravi.toString(), "9822222222", "9833333333")) bookedBy(userId);
+        List<Map<String, Object>> mine = JsonPath.read(getAs("owner", "?from=" + TODAY), "$.data");
+        assertEquals(6, mine.size());
+        assertEquals(4, mine.stream().filter(b -> "Ravi Kumar".equals(b.get("customerName"))).count());
+        assertEquals(2, mine.stream().filter(b -> b.get("customerName") == null).count());
+        assertEquals(3, mine.stream().filter(b -> "9811111111".equals(b.get("customerPhone"))).count());
+        for (String reply : List.of(get("?from=" + TODAY), getAs("rival", "?from=" + TODAY))) {
+            assertEquals(6, JsonPath.<Integer>read(reply, "$.data.length()"));
+            assertFalse(reply.contains("Ravi"));
+        }
+    }
+
+    @Test
+    void cancelledBookingsLoadInPagesForTheOwner() {
+        for (int i = 0; i < 40; i++) book(turf, TODAY.plusDays(2).minusDays(i / 2), "CANCELLED", "SUCCESS");
+        book(turf, TODAY, "SUCCESS", "SUCCESS");
+        book(other, TODAY, "CANCELLED", "SUCCESS");
+        http.delete("/api/bookings/" + book(turf, TODAY, "SUCCESS", "SUCCESS") + "?reason=MOVED");
+        List<Map<String, Object>> first = JsonPath.read(getAs("owner", "?status=cancelled&limit=30"), "$.data");
+        assertEquals(30, first.size());
+        assertEquals(TODAY.plusDays(2).toString(), first.get(0).get("date"));
+        Map<String, Object> last = first.get(29);
+        List<Map<String, Object>> second = JsonPath.read(getAs("owner", "?status=cancelled&limit=30&before=" + last.get("date") + "&beforeId=" + last.get("id")), "$.data");
+        assertEquals(10, second.size());
+        var all = new HashSet<Object>();
+        first.forEach(b -> all.add(b.get("id")));
+        second.forEach(b -> all.add(b.get("id")));
+        assertEquals(40, all.size());
+        assertTrue(first.stream().allMatch(b -> "CANCELLED".equals(b.get("bookingStatus"))));
+        assertEquals(401, http.getForEntity("/api/bookings/partner/owner?status=cancelled", String.class).getStatusCode().value());
+        assertFalse(getAs("rival", "?status=cancelled").contains("\"data\":["));
+        assertEquals(400, http.getForEntity("/api/bookings/partner/owner?status=lost", String.class).getStatusCode().value());
     }
 
     private List<String> ids(String query) {

@@ -158,12 +158,25 @@ public class BookingRepository {
     }
 
     public List<Document> findActiveBefore(List<String> venueIds, String before, org.bson.types.ObjectId beforeId, int limit) {
-        Bson older = beforeId == null ? lt("date", before)
+        return page(and(active(venueIds), olderThan(before, beforeId)), limit);
+    }
+
+    /** Bookings that were moved to another slot are left out, because the customer still has a booking. */
+    public List<Document> findCancelled(List<String> venueIds, String before, org.bson.types.ObjectId beforeId, int limit) {
+        Bson cancelled = and(
+                in("venueId", venueIds.stream().map(org.bson.types.ObjectId::new).toList()),
+                eq("bookingStatus", BookingStatus.CANCELLED.name()),
+                ne("cancelReason", MOVED));
+        return page(before == null ? cancelled : and(cancelled, olderThan(before, beforeId)), limit);
+    }
+
+    private List<Document> page(Bson filter, int limit) {
+        return bookingsCollection.find(filter).sort(descending("date", "_id")).limit(limit).into(new ArrayList<>());
+    }
+
+    private static Bson olderThan(String before, org.bson.types.ObjectId beforeId) {
+        return beforeId == null ? lt("date", before)
                 : or(lt("date", before), and(eq("date", before), lt("_id", beforeId)));
-        return bookingsCollection.find(and(active(venueIds), older))
-                .sort(descending("date", "_id"))
-                .limit(limit)
-                .into(new ArrayList<>());
     }
 
     private static Bson active(List<String> venueIds) {

@@ -4,11 +4,13 @@ import co.sportverse.sportverse_backend.dto.ApiResponse;
 import co.sportverse.sportverse_backend.dto.BookingItemResponse;
 import co.sportverse.sportverse_backend.dto.CreateBookingRequest;
 import co.sportverse.sportverse_backend.service.BookingService;
+import co.sportverse.sportverse_backend.service.PartnerTokenService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.bson.types.ObjectId;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -27,6 +29,9 @@ public class BookingController {
 
     @Autowired
     private BookingService bookingService;
+
+    @Autowired
+    private PartnerTokenService partnerTokenService;
 
     @GetMapping("/user/{userId}")
     public ResponseEntity<ApiResponse> getBookingsByUser(@PathVariable String userId) {
@@ -52,7 +57,9 @@ public class BookingController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate before,
             @RequestParam(required = false) String beforeId,
-            @RequestParam(defaultValue = "30") int limit) {
+            @RequestParam(defaultValue = "30") int limit,
+            @RequestParam(required = false) String status,
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
         logger.info("GET /api/bookings/partner/{} - Fetching bookings for partner", partnerId);
         try {
             if (partnerId == null || partnerId.trim().isEmpty()) {
@@ -65,11 +72,28 @@ public class BookingController {
             if (beforeId != null && !ObjectId.isValid(beforeId)) {
                 return ResponseEntity.badRequest().body(new ApiResponse(false, "beforeId is not a booking id"));
             }
-            List<BookingItemResponse> bookings = before != null
+            // Without signing in, this list can be read by anyone, so customers' names and cancelled bookings stay out of it.
+            boolean owner = partnerId.trim().equals(partnerTokenService.partnerIdFrom(authorization));
+            boolean cancelled = "cancelled".equalsIgnoreCase(status);
+            if (status != null && !cancelled) {
+                return ResponseEntity.badRequest().body(new ApiResponse(false, "status can only be cancelled"));
+            }
+            if (cancelled && from != null) {
+                return ResponseEntity.badRequest().body(new ApiResponse(false, "Use before, not from, with cancelled bookings"));
+            }
+            if (cancelled && !owner) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiResponse(false, "Please sign in again"));
+            }
+            List<BookingItemResponse> bookings = cancelled
+                    ? bookingService.getPartnerCancelledBookings(partnerId.trim(), before, beforeId, limit)
+                    : before != null
                     ? bookingService.getPartnerBookingsBefore(partnerId.trim(), before, beforeId, limit)
                     : from != null
                     ? bookingService.getPartnerBookingsFrom(partnerId.trim(), from)
                     : bookingService.getPartnerBookings(partnerId.trim());
+            if (owner) {
+                bookingService.addCustomers(bookings);
+            }
             logger.info("GET /api/bookings/partner/{} - Successfully retrieved {} bookings", partnerId, bookings.size());
             return ResponseEntity.ok(new ApiResponse(true, "Partner bookings retrieved successfully", bookings));
         } catch (Exception e) {
