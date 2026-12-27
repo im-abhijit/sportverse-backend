@@ -6,8 +6,8 @@ import com.twilio.rest.api.v2010.account.Message;
 import org.json.JSONObject;
 
 public class Example {
-    public static final String ACCOUNT_SID = "ACdabe2fcb6f64fb36ea1b528dc9a02d2f";
-    public static final String AUTH_TOKEN = "7152710e18194cf4abc26a7d75ee1298";
+    public static final String ACCOUNT_SID = System.getenv("TWILIO_ACCOUNT_SID");
+    public static final String AUTH_TOKEN = System.getenv("TWILIO_AUTH_TOKEN");
 
 
     public static void main(String[] args) {
