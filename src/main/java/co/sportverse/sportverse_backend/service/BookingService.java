@@ -240,21 +240,21 @@ public class BookingService {
             }
         }
         
+        // A request is saved even when its slot is taken: the customer has already paid by then, so the owner must see it.
+        boolean confirmed = BookingRepository.holdsSlots(status);
+        if (confirmed) {
+            claim(venueId, date, slotIds, null);
+        }
+
         // Create booking with provided status and paymentStatus, storing complete slot details
-        String bookingId = bookingRepository.createBookingDirect(partnerId, userId, venueId, slotDtos, date, totalAmount, status, paymentStatus, paymentScreenshotUrl, name);
-        
-        // Only mark slots as booked if both paymentStatus and status are SUCCESS
-        // For booking status, SUCCESS or CONFIRMED are considered success states
-        boolean shouldMarkBooked = paymentStatus != null && "SUCCESS".equalsIgnoreCase(paymentStatus.trim()) && 
-                                   status != null && ("SUCCESS".equalsIgnoreCase(status.trim()));
-        
-        if (shouldMarkBooked && !slotIds.isEmpty()) {
-            try {
-                slotsRepository.markSlotsBooked(venueId, date, slotIds);
-            } catch (Exception e) {
-                // Log error but don't fail booking creation
-                System.err.println("Failed to mark slots as booked: " + e.getMessage());
+        String bookingId;
+        try {
+            bookingId = bookingRepository.createBookingDirect(partnerId, userId, venueId, slotDtos, date, totalAmount, status, paymentStatus, paymentScreenshotUrl, name);
+        } catch (RuntimeException e) {
+            if (confirmed) {
+                slotsRepository.markSlotsFree(venueId, date, slotIds);
             }
+            throw e;
         }
 
         // A booking stored without a status counts as PENDING
@@ -329,33 +329,37 @@ public class BookingService {
             return false;
         }
         
-        // Update booking status and payment status to SUCCESS
-        bookingRepository.confirmBooking(bookingId.trim());
-        
-        // Mark slots as booked in the slots collection
         String venueId = booking.getObjectId("venueId").toString();
         String date = booking.getString("date");
-        
-        @SuppressWarnings("unchecked")
-        List<Document> slotsDocs = (List<Document>) booking.get("slots");
-        if (slotsDocs != null && !slotsDocs.isEmpty()) {
-            List<String> slotIds = new ArrayList<>();
-            for (Document slotDoc : slotsDocs) {
-                String slotId = slotDoc.getString("slotId");
-                if (slotId != null) {
-                    slotIds.add(slotId);
-                }
-            }
-            if (!slotIds.isEmpty()) {
-                try {
-                    slotsRepository.markSlotsBooked(venueId, date, slotIds);
-                } catch (Exception e) {
-                    System.err.println("Failed to mark slots as booked: " + e.getMessage());
-                }
-            }
+        List<String> slotIds = BookingRepository.slotIdsOf(booking);
+
+        // The admin app confirms an already confirmed booking again to make sure its slots stay booked.
+        if (BookingRepository.holdsSlots(booking.getString("bookingStatus"))) {
+            slotsRepository.markSlotsBooked(venueId, date, slotIds);
+            bookingRepository.confirmBooking(bookingId.trim());
+            return true;
         }
-        
+
+        claim(venueId, date, slotIds, booking.getObjectId("_id"));
+        try {
+            bookingRepository.confirmBooking(bookingId.trim());
+        } catch (RuntimeException e) {
+            slotsRepository.markSlotsFree(venueId, date, slotIds);
+            throw e;
+        }
         return true;
+    }
+
+    /** Takes the slots for one booking, or throws if another booking already has any of them. */
+    private void claim(String venueId, String date, List<String> slotIds, ObjectId bookingId) {
+        if (slotIds.isEmpty()) {
+            return;
+        }
+        // The slot list can wrongly say "free" after an old cancellation, so the bookings themselves are checked too.
+        if (!bookingRepository.findHolders(venueId, date, slotIds, bookingId).isEmpty()
+                || !slotsRepository.claimSlots(venueId, date, slotIds)) {
+            throw new SlotTakenException();
+        }
     }
 
     public List<BookingItemResponse> getUserBookingsByMobileNumber(String mobileNumber) {
@@ -391,40 +395,23 @@ public class BookingService {
             throw new IllegalArgumentException("Booking ID is required");
         }
         
-        // Check if booking exists
-        org.bson.Document booking = bookingRepository.findById(bookingId.trim());
+        if (!ObjectId.isValid(bookingId.trim())) {
+            return false;
+        }
+        Document booking = bookingRepository.cancelBooking(bookingId.trim(), moved);
         if (booking == null) {
             return false;
         }
-        
-        // Update booking status to CANCELLED
-        bookingRepository.cancelBooking(bookingId.trim(), moved);
-        
-        // Mark slots as free in the slots collection
-        String venueId = booking.getObjectId("venueId").toString();
-        String date = booking.getString("date");
-        
-        @SuppressWarnings("unchecked")
-        List<Document> slotsDocs = (List<Document>) booking.get("slots");
-        if (slotsDocs != null && !slotsDocs.isEmpty()) {
-            List<String> slotIds = new ArrayList<>();
-            for (Document slotDoc : slotsDocs) {
-                String slotId = slotDoc.getString("slotId");
-                if (slotId != null) {
-                    slotIds.add(slotId);
-                }
-            }
-            if (!slotIds.isEmpty()) {
-                try {
-                    slotsRepository.markSlotsFree(venueId, date, slotIds);
-                } catch (Exception e) {
-                    System.err.println("Failed to mark slots as free: " + e.getMessage());
-                }
-            }
+
+        // Only a confirmed booking has slots to give back, and only those that no other confirmed booking has.
+        if (BookingRepository.holdsSlots(booking.getString("bookingStatus"))) {
+            String venueId = booking.getObjectId("venueId").toString();
+            String date = booking.getString("date");
+            List<String> slotIds = new ArrayList<>(BookingRepository.slotIdsOf(booking));
+            bookingRepository.findHolders(venueId, date, slotIds, booking.getObjectId("_id"))
+                    .forEach(other -> slotIds.removeAll(BookingRepository.slotIdsOf(other)));
+            slotsRepository.markSlotsFree(venueId, date, slotIds);
         }
-        
         return true;
     }
 }
-
-

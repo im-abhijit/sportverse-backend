@@ -5,6 +5,7 @@ import co.sportverse.sportverse_backend.dto.BookingItemResponse;
 import co.sportverse.sportverse_backend.dto.CreateBookingRequest;
 import co.sportverse.sportverse_backend.service.BookingService;
 import co.sportverse.sportverse_backend.service.PartnerTokenService;
+import co.sportverse.sportverse_backend.service.SlotTakenException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -146,6 +147,9 @@ public class BookingController {
             logger.info("POST /api/bookings - Successfully created booking. bookingId: {}, status: {}, paymentStatus: {}", 
                     bookingId, request.getStatus(), request.getPaymentStatus());
             return ResponseEntity.ok(new ApiResponse(true, "Booking created successfully", bookingId));
+        } catch (SlotTakenException e) {
+            logger.warn("POST /api/bookings - Slot already booked. venueId: {}, date: {}", request.getVenueId(), request.getDate());
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiResponse(false, e.getMessage()));
         } catch (Exception e) {
             logger.error("POST /api/bookings - Error creating booking. partnerId: {}, venueId: {}, userId: {}", 
                     request.getPartnerId(), request.getVenueId(), request.getUserId(), e);
@@ -190,6 +194,9 @@ public class BookingController {
 
             logger.info("POST /api/bookings/{}/confirm - Successfully confirmed booking", bookingId);
             return ResponseEntity.ok(new ApiResponse(true, "Booking confirmed successfully"));
+        } catch (SlotTakenException e) {
+            logger.warn("POST /api/bookings/{}/confirm - Slot already booked", bookingId);
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiResponse(false, e.getMessage()));
         } catch (IllegalArgumentException e) {
             logger.warn("POST /api/bookings/{}/confirm - Invalid request: {}", bookingId, e.getMessage());
             return ResponseEntity.badRequest().body(new ApiResponse(false, e.getMessage()));

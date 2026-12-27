@@ -275,14 +275,42 @@ public class BookingRepository {
         );
     }
 
-    public void cancelBooking(String bookingId, boolean moved) {
+    /** Statuses in which a booking has its slots; a request that is still waiting has none. */
+    private static final List<String> HOLDING = List.of(BookingStatus.SUCCESS.name(), "CONFIRMED", BookingStatus.PAID.name());
+
+    public static boolean holdsSlots(String bookingStatus) {
+        return bookingStatus != null && HOLDING.contains(bookingStatus.trim().toUpperCase());
+    }
+
+    /** Old and online-paid bookings store only slot ids; the others store the whole slots. */
+    public static List<String> slotIdsOf(Document booking) {
+        List<Document> slots = booking.getList("slots", Document.class);
+        if (slots == null || slots.isEmpty()) {
+            return booking.getList("slotIds", String.class, List.of());
+        }
+        return slots.stream().map(slot -> slot.getString("slotId")).filter(java.util.Objects::nonNull).toList();
+    }
+
+    /** Confirmed bookings, other than {@code exceptId}, that have any of these slots. */
+    public List<Document> findHolders(String venueId, String date, List<String> slotIds, org.bson.types.ObjectId exceptId) {
+        return bookingsCollection.find(and(
+                eq("venueId", new org.bson.types.ObjectId(venueId)),
+                eq("date", date),
+                in("bookingStatus", HOLDING),
+                or(in("slots.slotId", slotIds), in("slotIds", slotIds)),
+                ne("_id", exceptId)
+        )).into(new ArrayList<>());
+    }
+
+    /** Returns the booking as it was just before it was cancelled, or null if there is no such booking. */
+    public Document cancelBooking(String bookingId, boolean moved) {
         if (bookingId == null || bookingId.trim().isEmpty()) {
             throw new IllegalArgumentException("Booking ID is required");
         }
         try {
             Bson filter = eq("_id", new org.bson.types.ObjectId(bookingId.trim()));
             Instant now = Instant.now();
-            bookingsCollection.updateOne(filter, combine(
+            return bookingsCollection.findOneAndUpdate(filter, combine(
                     set("bookingStatus", BookingStatus.CANCELLED.name()),
                     set("cancelReason", moved ? MOVED : null),
                     set("updatedAt", now)

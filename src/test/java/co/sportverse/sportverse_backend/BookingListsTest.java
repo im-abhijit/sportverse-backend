@@ -120,9 +120,9 @@ class BookingListsTest {
         }
     }
 
-    private void add(String phone, String name) {
+    private void add(String phone, String name, String slot) {
         var body = new java.util.HashMap<String, Object>(Map.of("partnerId", "owner", "venueId", turf.toString(), "userId", phone,
-                "date", TODAY.toString(), "status", "SUCCESS", "paymentStatus", "SUCCESS", "slots", List.of(Map.of("slotId", "6:00PM-7:00PM", "price", 500))));
+                "date", TODAY.toString(), "status", "SUCCESS", "paymentStatus", "SUCCESS", "slots", List.of(Map.of("slotId", slot, "price", 500))));
         if (name != null) body.put("customerName", name);
         assertEquals(200, http.postForEntity("/api/bookings", body, String.class).getStatusCode().value());
     }
@@ -130,9 +130,9 @@ class BookingListsTest {
     @Test
     void theNameTheOwnerTypedIsKeptWithTheBooking() {
         db.getCollection("users").insertOne(new Document("name", "Account Name").append("phone", "9811111111"));
-        add("9811111111", "  Ravi  ");
-        add("9811111111", " ");
-        add("9822222222", null);
+        add("9811111111", "  Ravi  ", "6:00PM-7:00PM");
+        add("9811111111", " ", "7:00PM-8:00PM");
+        add("9822222222", null, "8:00PM-9:00PM");
         List<Object> names = JsonPath.read(getAs("owner", "?from=" + TODAY), "$.data[*].customerName");
         assertEquals(java.util.Arrays.asList(null, "Account Name", "Ravi"), names);
         assertFalse(get("?from=" + TODAY).contains("Ravi"));

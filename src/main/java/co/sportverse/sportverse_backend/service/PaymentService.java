@@ -48,6 +48,10 @@ public class PaymentService {
     }
 
     public Map<String, Object> createOrder(int amountInRupees, String userId, String venueId, java.util.List<String> slotIds, String date) {
+        // Stop before any money is taken
+        if (slotsRepository.isAnyBooked(venueId, date, slotIds) || !bookingRepository.findHolders(venueId, date, slotIds, null).isEmpty()) {
+            throw new SlotTakenException();
+        }
         String bookingId = null;
         try {
             // 1️⃣ Create booking first (with null orderId)

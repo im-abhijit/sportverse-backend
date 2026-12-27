@@ -5,9 +5,11 @@ import co.sportverse.sportverse_backend.dto.CreatePaymentOrderRequest;
 import co.sportverse.sportverse_backend.dto.VerifyPaymentRequest;
 import co.sportverse.sportverse_backend.repository.BookingRepository;
 import co.sportverse.sportverse_backend.service.PaymentService;
+import co.sportverse.sportverse_backend.service.SlotTakenException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -66,6 +68,9 @@ public class PaymentController {
             logger.info("POST /api/payments/create-order - Successfully created order. orderId: {}", 
                     orderData.get("orderId"));
             return ResponseEntity.ok(new ApiResponse(true, "Order created", orderData));
+        } catch (SlotTakenException e) {
+            logger.warn("POST /api/payments/create-order - Slot already booked. venueId: {}, date: {}", request.getVenueId(), request.getDate());
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiResponse(false, e.getMessage()));
         } catch (Exception e) {
             logger.error("POST /api/payments/create-order - Error creating order. amount: {}, userId: {}, venueId: {}", 
                     request.getAmount(), request.getUserId(), request.getVenueId(), e);

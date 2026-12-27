@@ -5,15 +5,22 @@ import com.mongodb.client.ClientSession;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
+import com.mongodb.client.model.UpdateOptions;
 import org.bson.Document;
 import org.bson.conversions.Bson;
+import org.bson.types.ObjectId;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static com.mongodb.client.model.Filters.and;
+import static com.mongodb.client.model.Filters.elemMatch;
 import static com.mongodb.client.model.Filters.eq;
+import static com.mongodb.client.model.Filters.in;
+import static com.mongodb.client.model.Filters.not;
+import static com.mongodb.client.model.Updates.set;
 
 @Component
 public class SlotsRepository {
@@ -41,61 +48,55 @@ public class SlotsRepository {
         return VenueSlots.fromDocument(slotsCollection.find(filter).first());
     }
 
-    public void markSlotsBooked(String venueId, String date, java.util.List<String> slotIds) {
-        if (slotIds == null || slotIds.isEmpty()) return;
-        Bson filter = and(eq("venueId", new org.bson.types.ObjectId(venueId)), eq("date", date));
-        Document doc = slotsCollection.find(filter).first();
-        if (doc == null) return;
-        java.util.List<Document> slotDocs = (java.util.List<Document>) doc.get("slots");
-        if (slotDocs != null) {
-            java.util.Set<String> target = new java.util.HashSet<>(slotIds);
-            for (Document s : slotDocs) {
-                String sid = s.getString("slotId");
-                if (sid != null && target.contains(sid)) {
-                    s.put("isBooked", true);
-                }
-            }
-            doc.put("slots", slotDocs);
-            slotsCollection.replaceOne(filter, doc);
-        }
+    /**
+     * Marks the slots as booked unless one of them already is. MongoDB does the check and the change as one step,
+     * so of two requests arriving together only one can win. Returns false when a slot was already booked.
+     */
+    public boolean claimSlots(String venueId, String date, List<String> slotIds) {
+        Document day = slotsCollection.find(day(venueId, date)).first();
+        if (day == null || slotIds.isEmpty()) return true;
+        Bson free = and(eq("_id", day.getObjectId("_id")), hasAny(slotIds), not(hasBooked(slotIds)));
+        if (slotsCollection.updateOne(free, set("slots.$[slot].isBooked", true), only(slotIds)).getMatchedCount() > 0) return true;
+        // Nothing changed: either a slot is taken, or the owner has since removed these slots from the day.
+        return slotsCollection.find(and(eq("_id", day.getObjectId("_id")), hasBooked(slotIds))).first() == null;
     }
 
-    public void markSlotsBooked(ClientSession session, String venueId, String date, java.util.List<String> slotIds) {
-        if (slotIds == null || slotIds.isEmpty()) return;
-        Bson filter = and(eq("venueId", new org.bson.types.ObjectId(venueId)), eq("date", date));
-        Document doc = slotsCollection.find(session, filter).first();
-        if (doc == null) return;
-        java.util.List<Document> slotDocs = (java.util.List<Document>) doc.get("slots");
-        if (slotDocs != null) {
-            java.util.Set<String> target = new java.util.HashSet<>(slotIds);
-            for (Document s : slotDocs) {
-                String sid = s.getString("slotId");
-                if (sid != null && target.contains(sid)) {
-                    s.put("isBooked", true);
-                }
-            }
-            doc.put("slots", slotDocs);
-            slotsCollection.replaceOne(session, filter, doc);
-        }
+    public boolean isAnyBooked(String venueId, String date, List<String> slotIds) {
+        return slotsCollection.find(and(day(venueId, date), hasBooked(slotIds))).first() != null;
     }
 
-    public void markSlotsFree(String venueId, String date, java.util.List<String> slotIds) {
+    public void markSlotsBooked(String venueId, String date, List<String> slotIds) {
+        setBooked(venueId, date, slotIds, true);
+    }
+
+    public void markSlotsBooked(ClientSession session, String venueId, String date, List<String> slotIds) {
         if (slotIds == null || slotIds.isEmpty()) return;
-        Bson filter = and(eq("venueId", new org.bson.types.ObjectId(venueId)), eq("date", date));
-        Document doc = slotsCollection.find(filter).first();
-        if (doc == null) return;
-        java.util.List<Document> slotDocs = (java.util.List<Document>) doc.get("slots");
-        if (slotDocs != null) {
-            java.util.Set<String> target = new java.util.HashSet<>(slotIds);
-            for (Document s : slotDocs) {
-                String sid = s.getString("slotId");
-                if (sid != null && target.contains(sid)) {
-                    s.put("isBooked", false);
-                }
-            }
-            doc.put("slots", slotDocs);
-            slotsCollection.replaceOne(filter, doc);
-        }
+        slotsCollection.updateOne(session, and(day(venueId, date), hasAny(slotIds)), set("slots.$[slot].isBooked", true), only(slotIds));
+    }
+
+    public void markSlotsFree(String venueId, String date, List<String> slotIds) {
+        setBooked(venueId, date, slotIds, false);
+    }
+
+    private void setBooked(String venueId, String date, List<String> slotIds, boolean booked) {
+        if (slotIds == null || slotIds.isEmpty()) return;
+        slotsCollection.updateOne(and(day(venueId, date), hasAny(slotIds)), set("slots.$[slot].isBooked", booked), only(slotIds));
+    }
+
+    private static Bson day(String venueId, String date) {
+        return and(eq("venueId", new ObjectId(venueId)), eq("date", date));
+    }
+
+    private static Bson hasAny(List<String> slotIds) {
+        return in("slots.slotId", slotIds);
+    }
+
+    private static Bson hasBooked(List<String> slotIds) {
+        return elemMatch("slots", and(in("slotId", slotIds), eq("isBooked", true)));
+    }
+
+    private static UpdateOptions only(List<String> slotIds) {
+        return new UpdateOptions().arrayFilters(List.of(in("slot.slotId", slotIds)));
     }
 
     public VenueSlots updateSlots(VenueSlots venueSlots) {
