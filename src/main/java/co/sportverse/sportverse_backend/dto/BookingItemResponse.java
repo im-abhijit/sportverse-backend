@@ -16,6 +16,9 @@ public class BookingItemResponse {
     /** Set when the booking holds the customer's account id instead of a phone number. */
     @JsonIgnore
     private String accountId;
+    /** The name the owner typed when adding the booking. Goes out as customerName, to the owner only. */
+    @JsonIgnore
+    private String enteredName;
     /** Only sent to the signed-in owner of the venue. */
     private String customerName;
     private String customerPhone;
@@ -42,6 +45,8 @@ public class BookingItemResponse {
 
     public String getAccountId() { return accountId; }
     public void setAccountId(String accountId) { this.accountId = accountId; }
+    public String getEnteredName() { return enteredName; }
+    public void setEnteredName(String enteredName) { this.enteredName = enteredName; }
     public String getCustomerName() { return customerName; }
     public void setCustomerName(String customerName) { this.customerName = customerName; }
     public String getCustomerPhone() { return customerPhone; }

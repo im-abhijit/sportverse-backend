@@ -39,6 +39,7 @@ public class BookingService {
 
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_NAME_LENGTH = 60;
 
     @Autowired
     private BookingRepository bookingRepository;
@@ -111,6 +112,7 @@ public class BookingService {
         Set<String> phones = new HashSet<>();
         Set<ObjectId> ids = new HashSet<>();
         for (BookingItemResponse item : items) {
+            item.setCustomerName(item.getEnteredName());
             String userId = item.getAccountId() != null ? item.getAccountId() : item.getUserId();
             if (userId == null) {
                 continue;
@@ -141,7 +143,7 @@ public class BookingService {
             User user = users.get(account ? userId : localPhone(userId));
             item.setCustomerPhone(!account ? userId : user == null ? null : user.getPhone());
             // Sign-up gives everyone a placeholder such as User_3210 until they enter their name.
-            if (user != null && user.getName() != null && !user.getName().isBlank() && !user.getName().matches("User_\\d{4}")) {
+            if (item.getEnteredName() == null && user != null && user.getName() != null && !user.getName().isBlank() && !user.getName().matches("User_\\d{4}")) {
                 item.setCustomerName(user.getName().trim());
             }
         }
@@ -171,6 +173,7 @@ public class BookingService {
             item.setAmount(doc.getInteger("amount", 0));
             item.setBookingStatus(doc.getString("bookingStatus"));
             item.setPaymentScreenshotUrl(doc.getString("paymentScreenshotUrl"));
+            item.setEnteredName(doc.getString("customerName"));
             if (doc.get("userId") instanceof ObjectId accountId) {
                 item.setAccountId(accountId.toString());
             } else {
@@ -217,7 +220,11 @@ public class BookingService {
         return slot;
     }
 
-    public String createBooking(String partnerId, String userId, String venueId, List<co.sportverse.sportverse_backend.dto.CreateBookingRequest.SlotDto> slotDtos, String date, String status, String paymentStatus, String paymentScreenshotUrl) {
+    public String createBooking(String partnerId, String userId, String venueId, List<co.sportverse.sportverse_backend.dto.CreateBookingRequest.SlotDto> slotDtos, String date, String status, String paymentStatus, String paymentScreenshotUrl, String customerName) {
+        String name = customerName == null || customerName.isBlank() ? null : customerName.trim();
+        if (name != null && name.length() > MAX_NAME_LENGTH) {
+            name = name.substring(0, MAX_NAME_LENGTH);
+        }
         // Calculate total amount from slot DTOs and extract slot IDs
         int totalAmount = 0;
         List<String> slotIds = new ArrayList<>();
@@ -234,7 +241,7 @@ public class BookingService {
         }
         
         // Create booking with provided status and paymentStatus, storing complete slot details
-        String bookingId = bookingRepository.createBookingDirect(partnerId, userId, venueId, slotDtos, date, totalAmount, status, paymentStatus, paymentScreenshotUrl);
+        String bookingId = bookingRepository.createBookingDirect(partnerId, userId, venueId, slotDtos, date, totalAmount, status, paymentStatus, paymentScreenshotUrl, name);
         
         // Only mark slots as booked if both paymentStatus and status are SUCCESS
         // For booking status, SUCCESS or CONFIRMED are considered success states

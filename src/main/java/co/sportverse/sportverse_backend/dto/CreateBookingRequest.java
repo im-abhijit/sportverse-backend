@@ -8,6 +8,7 @@ public class CreateBookingRequest {
     private List<SlotDto> slots;
     private String date; // yyyy-MM-dd
     private String userId;
+    private String customerName;
     private String status;
     private String paymentStatus;
     private String paymentScreenshotUrl;
@@ -132,6 +133,14 @@ public class CreateBookingRequest {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public String getCustomerName() {
+        return customerName;
+    }
+
+    public void setCustomerName(String customerName) {
+        this.customerName = customerName;
     }
 
     public String getPaymentScreenshotUrl() {

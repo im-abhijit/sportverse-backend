@@ -186,7 +186,7 @@ public class BookingRepository {
         );
     }
 
-    public String createBookingDirect(String partnerId, String userId, String venueId, List<co.sportverse.sportverse_backend.dto.CreateBookingRequest.SlotDto> slotDtos, String date, int amount, String status, String paymentStatus, String paymentScreenshotUrl) {
+    public String createBookingDirect(String partnerId, String userId, String venueId, List<co.sportverse.sportverse_backend.dto.CreateBookingRequest.SlotDto> slotDtos, String date, int amount, String status, String paymentStatus, String paymentScreenshotUrl, String customerName) {
         Instant now = Instant.now();
         List<Document> slotsList = new ArrayList<>();
         if (slotDtos != null) {
@@ -224,6 +224,9 @@ public class BookingRepository {
                 .append("createdAt", now)
                 .append("updatedAt", now)
                 .append("paymentScreenshotUrl", paymentScreenshotUrl);
+        if (customerName != null) {
+            booking.append("customerName", customerName);
+        }
         bookingsCollection.insertOne(booking);
         return booking.getObjectId("_id").toString();
     }

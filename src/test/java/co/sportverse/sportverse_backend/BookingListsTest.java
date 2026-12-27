@@ -120,6 +120,25 @@ class BookingListsTest {
         }
     }
 
+    private void add(String phone, String name) {
+        var body = new java.util.HashMap<String, Object>(Map.of("partnerId", "owner", "venueId", turf.toString(), "userId", phone,
+                "date", TODAY.toString(), "status", "SUCCESS", "paymentStatus", "SUCCESS", "slots", List.of(Map.of("slotId", "6:00PM-7:00PM", "price", 500))));
+        if (name != null) body.put("customerName", name);
+        assertEquals(200, http.postForEntity("/api/bookings", body, String.class).getStatusCode().value());
+    }
+
+    @Test
+    void theNameTheOwnerTypedIsKeptWithTheBooking() {
+        db.getCollection("users").insertOne(new Document("name", "Account Name").append("phone", "9811111111"));
+        add("9811111111", "  Ravi  ");
+        add("9811111111", " ");
+        add("9822222222", null);
+        List<Object> names = JsonPath.read(getAs("owner", "?from=" + TODAY), "$.data[*].customerName");
+        assertEquals(java.util.Arrays.asList(null, "Account Name", "Ravi"), names);
+        assertFalse(get("?from=" + TODAY).contains("Ravi"));
+        assertFalse(http.getForObject("/api/bookings/user/9811111111", String.class).contains("Ravi"));
+    }
+
     @Test
     void cancelledBookingsLoadInPagesForTheOwner() {
         for (int i = 0; i < 40; i++) book(turf, TODAY.plusDays(2).minusDays(i / 2), "CANCELLED", "SUCCESS");

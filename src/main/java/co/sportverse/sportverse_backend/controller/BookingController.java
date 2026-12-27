@@ -139,7 +139,8 @@ public class BookingController {
                     request.getDate().trim(),
                     request.getStatus(),
                     request.getPaymentStatus(),
-                    request.getPaymentScreenshotUrl()
+                    request.getPaymentScreenshotUrl(),
+                    request.getCustomerName()
             );
 
             logger.info("POST /api/bookings - Successfully created booking. bookingId: {}, status: {}, paymentStatus: {}", 
