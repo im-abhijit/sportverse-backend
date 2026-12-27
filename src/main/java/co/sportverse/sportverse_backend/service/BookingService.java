@@ -18,6 +18,8 @@ import co.sportverse.sportverse_backend.repository.SlotsRepository;
 import co.sportverse.sportverse_backend.repository.VenueRepository;
 import co.sportverse.sportverse_backend.service.UserService;
 import org.bson.Document;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -31,6 +33,8 @@ import java.util.Set;
 
 @Service
 public class BookingService {
+
+    private static final Logger logger = LoggerFactory.getLogger(BookingService.class);
 
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     private static final int MAX_PAGE_SIZE = 100;
@@ -52,6 +56,9 @@ public class BookingService {
 
     @Autowired
     private ExpoPushNotificationService expoPushNotificationService;
+
+    @Autowired
+    private FirebaseNotificationService firebaseNotificationService;
 
     @Autowired
     private co.sportverse.sportverse_backend.service.NotificationService notificationService;
@@ -177,6 +184,11 @@ public class BookingService {
             }
         }
 
+        // A booking stored without a status counts as PENDING
+        if (status == null || status.isBlank() || "PENDING".equalsIgnoreCase(status.trim())) {
+            alertPartner(partnerId, bookingId, venueId, date, slotIds);
+        }
+
         // Send Expo notification if status and paymentStatus are PENDING
         boolean shouldSendNotification = paymentStatus != null && "PENDING".equalsIgnoreCase(paymentStatus.trim()) && 
                                         status != null && "PENDING".equalsIgnoreCase(status.trim());
@@ -210,6 +222,29 @@ public class BookingService {
         return bookingId;
     }
     
+    /** The booking is already saved, so a failed alert must never fail the request. */
+    private void alertPartner(String partnerId, String bookingId, String venueId, String date, List<String> slotIds) {
+        try {
+            List<String> devices = partnerRepository.getDevices(partnerId);
+            if (devices.isEmpty()) {
+                return;
+            }
+            Venue venue = venueRepository.findById(venueId);
+            List<String> gone = firebaseNotificationService.send(devices, Map.of(
+                    "type", "booking_request",
+                    "partnerId", partnerId,
+                    "bookingId", bookingId,
+                    "venueName", venue == null || venue.getName() == null ? "" : venue.getName(),
+                    "date", date,
+                    "slotIds", String.join(",", slotIds)));
+            if (!gone.isEmpty()) {
+                partnerRepository.removeDevices(partnerId, gone);
+            }
+        } catch (Exception e) {
+            logger.error("Could not send the alert for booking {}", bookingId, e);
+        }
+    }
+
     public boolean confirmBooking(String bookingId) {
         if (bookingId == null || bookingId.trim().isEmpty()) {
             throw new IllegalArgumentException("Booking ID is required");

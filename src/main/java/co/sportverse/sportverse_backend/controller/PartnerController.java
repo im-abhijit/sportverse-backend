@@ -1,6 +1,7 @@
 package co.sportverse.sportverse_backend.controller;
 
 import co.sportverse.sportverse_backend.dto.ApiResponse;
+import co.sportverse.sportverse_backend.dto.DeviceRequest;
 import co.sportverse.sportverse_backend.dto.ExpoTokenRequest;
 import co.sportverse.sportverse_backend.repository.PartnerRepository;
 import co.sportverse.sportverse_backend.service.BookingService;
@@ -44,6 +45,28 @@ public class PartnerController {
         } catch (Exception e) {
             logger.error("GET /api/partners/me/cancellations - Error for partner {}", partnerId, e);
             return ResponseEntity.internalServerError().body(new ApiResponse(false, "Could not load cancellations"));
+        }
+    }
+
+    /** Alerts name customers' bookings, so a phone must be signed in to receive them. */
+    @PostMapping("/me/devices")
+    public ResponseEntity<ApiResponse> addDevice(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestBody DeviceRequest request) {
+        String partnerId = partnerTokenService.partnerIdFrom(authorization);
+        if (partnerId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiResponse(false, "Please sign in again"));
+        }
+        if (request.token() == null || request.token().isBlank()) {
+            return ResponseEntity.badRequest().body(new ApiResponse(false, "token is required"));
+        }
+        try {
+            return partnerRepository.addDevice(partnerId, request.token().trim())
+                    ? ResponseEntity.ok(new ApiResponse(true, "Alerts are on for this phone"))
+                    : ResponseEntity.badRequest().body(new ApiResponse(false, "Partner not found"));
+        } catch (Exception e) {
+            logger.error("POST /api/partners/me/devices - Error for partner {}", partnerId, e);
+            return ResponseEntity.internalServerError().body(new ApiResponse(false, "Could not turn on alerts"));
         }
     }
 

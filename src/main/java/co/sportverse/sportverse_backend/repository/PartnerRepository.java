@@ -11,8 +11,12 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.List;
 
+import static com.mongodb.client.model.Filters.and;
 import static com.mongodb.client.model.Filters.eq;
+import static com.mongodb.client.model.Filters.ne;
 import static com.mongodb.client.model.Updates.addToSet;
+import static com.mongodb.client.model.Updates.pull;
+import static com.mongodb.client.model.Updates.pullAll;
 import static com.mongodb.client.model.Updates.set;
 
 @Component
@@ -79,6 +83,21 @@ public class PartnerRepository {
         }
         
         return true;
+    }
+
+    /** A phone gets alerts only for the partner who signed in on it last. */
+    public boolean addDevice(String partnerId, String deviceToken) {
+        partnersCollection.updateMany(and(eq("fcmTokens", deviceToken), ne("partnerId", partnerId)), pull("fcmTokens", deviceToken));
+        return partnersCollection.updateOne(eq("partnerId", partnerId), addToSet("fcmTokens", deviceToken)).getMatchedCount() > 0;
+    }
+
+    public List<String> getDevices(String partnerId) {
+        Document partner = findByPartnerId(partnerId);
+        return partner == null ? List.of() : partner.getList("fcmTokens", String.class, List.of());
+    }
+
+    public void removeDevices(String partnerId, List<String> deviceTokens) {
+        partnersCollection.updateOne(eq("partnerId", partnerId), pullAll("fcmTokens", deviceTokens));
     }
 
     public List<String> getExpoTokens(String partnerId) {
